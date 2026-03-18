@@ -1,0 +1,225 @@
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <SoftwareSerial.h>
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+SoftwareSerial RFID(2, 3);
+
+const int redLED = 7;    
+const int greenLED = 8;  
+const int blueLED = 9;   
+const int slideSwitchPin = 4;
+const int buzzerPin = 10; // Buzzer connected to Pin 5
+
+struct Item {
+    String tag;
+    String name;
+    float price;
+    int quantity;
+};
+
+Item items[] = {
+    {"400068E9B677", "Calculator", 150, 0},
+    {"4000695A1F6C", "Bag", 350, 0},
+    {"43009BFC0125", "Match Box", 20, 0},
+    {"400013CDDE40", "Pouch", 80, 0}
+};
+
+const String removeTag = "40006972AEF5";
+const int itemCount = sizeof(items) / sizeof(items[0]);
+float totalPrice = 0.0;
+bool removeMode = false;
+
+void setup() {
+    Serial.begin(9600);
+    RFID.begin(9600);
+    lcd.init();
+    lcd.backlight();
+    lcd.clear();
+
+    pinMode(redLED, OUTPUT);
+    pinMode(greenLED, OUTPUT);
+    pinMode(blueLED, OUTPUT);
+    pinMode(buzzerPin, OUTPUT);
+    pinMode(slideSwitchPin, INPUT);
+
+    // Welcome Message
+    lcd.setCursor(0, 0);
+    lcd.print("Welcome to Our");
+    lcd.setCursor(0, 1);
+    lcd.print("  Mart! ");
+    delay(3000);
+
+    lcd.clear();
+    lcd.print("Scan RFID");
+
+    Serial.println("CLEARSHEET");
+    Serial.println("LABEL,Item,Qty,Price per item,Total Price");
+
+    tone(buzzerPin, 1000); 
+    delay(500);
+    noTone(buzzerPin);
+}
+
+void loop() {
+    if (digitalRead(slideSwitchPin) == LOW) {
+        lcd.clear();
+        lcd.setCursor(0, 0);
+        lcd.print("Billing Ended");
+        lcd.setCursor(0, 1);
+        lcd.print("Total: Rs.");
+        lcd.print(totalPrice);
+
+        Serial.print("Billing Ended. Final Total: Rs.");
+        Serial.println(totalPrice);
+
+        Serial.println("DATA,Total,,," + String(totalPrice));
+        Serial.println("CELL,SETSTYLE,BOLD");
+        Serial.println("CELL,SETCOLOR,36");
+
+        tone(buzzerPin, 2000); 
+        delay(500);
+        noTone(buzzerPin);
+
+        delay(5000);
+
+        lcd.clear();
+        lcd.print("Switch ON Cart");
+
+        while (digitalRead(slideSwitchPin) == LOW) {
+            delay(100);
+        }
+
+        lcd.clear();
+        lcd.setCursor(0, 0);
+        lcd.print("Welcome to Our");
+        lcd.setCursor(0, 1);
+        lcd.print("  Mart! ");
+        delay(3000);
+
+        totalPrice = 0;
+        for (int i = 0; i < itemCount; i++) {
+            items[i].quantity = 0;
+        }
+
+        lcd.clear();
+        lcd.print("Scan RFID");
+
+        tone(buzzerPin, 1000);
+        delay(500);
+        noTone(buzzerPin);
+    }
+
+    if (RFID.available()) {
+        String tag = "";
+        while (RFID.available()) {
+            char c = RFID.read();
+            tag += c;
+            delay(5);
+        }
+
+        tag.trim();
+        Serial.print("Scanned: ");
+        Serial.println(tag);
+
+        lcd.clear();
+        lcd.setCursor(0, 0);
+
+        if (tag == removeTag) {
+            removeMode = true;
+            lcd.print("Remove Mode ON");
+            Serial.println("Remove Mode Activated!");
+            delay(2000);
+            lcd.clear();
+            lcd.print("Scan Product");
+            return;
+        }
+
+        bool found = false;
+        for (int i = 0; i < itemCount; i++) {
+            if (tag == items[i].tag) {
+                if (removeMode) {
+                    if (items[i].quantity > 0) {
+                        items[i].quantity--;
+                        totalPrice -= items[i].price;
+
+                        lcd.print(items[i].name);
+                        lcd.setCursor(0, 1);
+                        lcd.print("Qty:");
+                        lcd.print(items[i].quantity);
+                        lcd.print(" Rs:");
+                        lcd.print(items[i].price);
+
+                        Serial.println("DATA," + items[i].name + "," + String(items[i].quantity) + "," + String(items[i].price) + "," + String(totalPrice));
+                        Serial.print("Removed: ");
+                        Serial.println(items[i].name);
+
+                        digitalWrite(blueLED, HIGH);
+                        delay(500);
+                        digitalWrite(blueLED, LOW);
+                    } else {
+                        lcd.print("Qty Zero!");
+                        lcd.setCursor(0, 1);
+                        lcd.print("Can't Remove");
+                        Serial.println("No items to remove!");
+
+                        digitalWrite(redLED, HIGH);
+                        delay(500);
+                        digitalWrite(redLED, LOW);
+                    }
+                    removeMode = false;
+                } 
+                else {
+                    items[i].quantity++;
+                    totalPrice += items[i].price;
+
+                    lcd.print(items[i].name);
+                    lcd.setCursor(0, 1);
+                    lcd.print("Qty:");
+                    lcd.print(items[i].quantity);
+                    lcd.print(" Rs:");
+                    lcd.print(items[i].price);
+
+                    Serial.println("DATA," + items[i].name + "," + String(items[i].quantity) + "," + String(items[i].price) + "," + String(totalPrice));
+                    Serial.print("Added: ");
+                    Serial.println(items[i].name);
+
+                    digitalWrite(greenLED, HIGH);
+                    delay(500);
+                    digitalWrite(greenLED, LOW);
+                }
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            lcd.print("Unknown Tag");
+            lcd.setCursor(0, 1);
+            lcd.print("Try Again");
+
+            digitalWrite(redLED, HIGH);
+            delay(500);
+            digitalWrite(redLED, LOW);
+        }
+
+        delay(2000);
+        updateTotalPriceDisplay();
+    }
+}
+
+void updateTotalPriceDisplay() {
+    lcd.clear();
+    lcd.setCursor(0, 0);
+    lcd.print("Total: Rs.");
+    lcd.print(totalPrice);
+
+    Serial.print("Total Price: Rs.");
+    Serial.println(totalPrice);
+
+    delay(2000);
+
+    lcd.clear();
+    lcd.setCursor(0, 0);
+    lcd.print("Scan RFID");
+}
